@@ -1,21 +1,21 @@
-# ARO
+# ARO Android
 
-Android prototype for a short-video app.
+Connected starter app for the Supabase project `aoaftzwmjtwferhsnehb`.
+
+## Included
+- Email/password registration.
+- Six-digit email confirmation through Supabase Auth.
+- Email/password sign-in and local session storage.
+- Public video feed from `aro_videos`.
+- Upload to the `aro-videos` Storage bucket.
+- GitHub Actions workflow for building a debug APK.
+
+## Important limits
+- Upload currently rejects videos larger than 5 MB. This build does **not** transcode/compress videos yet.
+- Feed entries open in the Android video player. In-app autoplay, likes, comments, follows, search and profile editing are not implemented yet.
+- Configure Supabase Auth -> Email -> Confirm email and SMTP before testing confirmation codes.
+- The embedded `sb_publishable_...` key is intended for client apps. Never put a Supabase `service_role` or secret key in Android.
 
 ## Build
-The GitHub Actions workflow builds a debug APK on every push to `main` or `master`.
-You can also run it manually from the Actions tab with **Build ARO Android APK**.
-
-## Current prototype
-- Dark ARO interface
-- Bottom navigation
-- Pick a video from the device
-- Play the selected video with AndroidX Media3
-
-## Not implemented yet
-- User accounts and profiles stored on a server
-- Uploading videos to cloud storage
-- Feed, likes, comments, follows and search backend
-- Automatic video compression with a strict 5 MB output limit
-
-The 5 MB compression requirement needs a dedicated transcoding step. This starter does not claim to compress files yet.
+Open this folder in Android Studio, or push it to GitHub and run the `Build ARO Android` workflow.
+Download `ARO-debug-apk` from the workflow run artifacts.
