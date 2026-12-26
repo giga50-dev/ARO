@@ -1,36 +1,27 @@
 package dev.giga50.aro
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
-
-private val AroBlack = Color(0xFF090909)
-private val AroPink = Color(0xFFFF315B)
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,148 +32,176 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AroApp() {
-    var selectedVideo by remember { mutableStateOf<Uri?>(null) }
-    var selectedTab by remember { mutableStateOf("Главная") }
-    val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri -> selectedVideo = uri }
+    val context = LocalContext.current
+    val api = remember { SupabaseApi(context) }
+    val prefs = remember { context.getSharedPreferences("aro_session", 0) }
+    var token by remember { mutableStateOf(prefs.getString("token", null)) }
+    var userId by remember { mutableStateOf(prefs.getString("user_id", null)) }
+    var email by remember { mutableStateOf(prefs.getString("email", "") ?: "") }
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var caption by remember { mutableStateOf("") }
+    var pendingUri by remember { mutableStateOf<Uri?>(null) }
+    var needsCode by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("Добро пожаловать в ARO") }
+    var videos by remember { mutableStateOf<List<AroVideo>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        pendingUri = uri
+        if (uri != null) message = "Видео выбрано. Добавь подпись и нажми «Опубликовать»."
+    }
+
+    fun refreshFeed() {
+        scope.launch {
+            busy = true
+            try { videos = api.loadFeed(token) }
+            catch (e: Exception) { message = e.message ?: "Не удалось загрузить ленту" }
+            finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(token) { if (token != null) refreshFeed() }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            background = AroBlack,
-            surface = Color(0xFF171717),
-            primary = AroPink
+            primary = Color(0xFFFF3158),
+            background = Color(0xFF09090D),
+            surface = Color(0xFF17171F)
         )
     ) {
-        Scaffold(
-            containerColor = AroBlack,
-            bottomBar = {
-                NavigationBar(containerColor = Color(0xFF111111)) {
-                    NavigationBarItem(
-                        selected = selectedTab == "Главная",
-                        onClick = { selectedTab = "Главная" },
-                        icon = { Icon(Icons.Default.Home, null) },
-                        label = { Text("Главная") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == "Поиск",
-                        onClick = { selectedTab = "Поиск" },
-                        icon = { Icon(Icons.Default.Search, null) },
-                        label = { Text("Поиск") }
-                    )
-                    NavigationBarItem(
-                        selected = false,
-                        onClick = { picker.launch("video/*") },
-                        icon = {
-                            Icon(
-                                Icons.Default.Add,
-                                null,
-                                modifier = Modifier
-                                    .background(AroPink, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                                tint = Color.White
-                            )
-                        },
-                        label = { Text("Загрузить") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == "Лайки",
-                        onClick = { selectedTab = "Лайки" },
-                        icon = { Icon(Icons.Default.Favorite, null) },
-                        label = { Text("Лайки") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == "Профиль",
-                        onClick = { selectedTab = "Профиль" },
-                        icon = { Icon(Icons.Default.Person, null) },
-                        label = { Text("Профиль") }
-                    )
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF09090D)) {
+            Column(Modifier.fillMaxSize().padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("ARO", color = Color(0xFFFF3158), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black)
+                    Spacer(Modifier.weight(1f))
+                    if (token != null) TextButton(onClick = {
+                        prefs.edit().clear().apply()
+                        token = null; userId = null; videos = emptyList()
+                        message = "Ты вышел из аккаунта"
+                    }) { Text("Выйти") }
                 }
-            }
-        ) { padding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("ARO", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black)
-                    Text("Для тебя", color = AroPink, fontWeight = FontWeight.Bold)
-                }
+                Text(message, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(12.dp))
 
-                when (selectedTab) {
-                    "Главная" -> {
-                        if (selectedVideo != null) {
-                            VideoPreview(uri = selectedVideo!!)
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color(0xFF101010)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("ARO", color = AroPink, fontSize = 54.sp, fontWeight = FontWeight.Black)
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("Твоя лента коротких видео", color = Color.White, fontSize = 18.sp)
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("Нажми «Загрузить», чтобы выбрать видео", color = Color.LightGray)
+                if (token == null) {
+                    Text(if (needsCode) "Подтверждение почты" else "Вход или регистрация", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(email, { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    if (!needsCode) {
+                        OutlinedTextField(password, { password = it }, label = { Text("Пароль") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            enabled = !busy && email.contains("@") && password.length >= 6,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        api.signUp(email.trim(), password)
+                                        needsCode = true
+                                        message = "Код отправлен на почту. Введи 6 цифр."
+                                    } catch (e: Exception) { message = e.message ?: "Ошибка регистрации" }
+                                    finally { busy = false }
                                 }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Создать аккаунт") }
+                        OutlinedButton(
+                            enabled = !busy && email.contains("@") && password.isNotEmpty(),
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val result = api.signIn(email.trim(), password)
+                                        token = result.getString("access_token")
+                                        val user = result.getJSONObject("user")
+                                        userId = user.getString("id")
+                                        prefs.edit().putString("token", token).putString("user_id", userId).putString("email", email).apply()
+                                        try { api.saveProfile(token!!, userId!!, email.trim()) } catch (_: Exception) {}
+                                        message = "Вход выполнен"
+                                    } catch (e: Exception) { message = e.message ?: "Ошибка входа" }
+                                    finally { busy = false }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Войти") }
+                    } else {
+                        OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("Код из письма") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        Button(
+                            enabled = !busy && code.length == 6,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val result = JSONObject(api.verifyEmail(email.trim(), code))
+                                        token = result.optString("access_token").takeIf { it.isNotBlank() }
+                                        val user = result.optJSONObject("user")
+                                        userId = user?.optString("id")
+                                        if (token != null && userId != null) {
+                                            prefs.edit().putString("token", token).putString("user_id", userId).putString("email", email).apply()
+                                            try { api.saveProfile(token!!, userId!!, email.trim()) } catch (_: Exception) {}
+                                            needsCode = false
+                                            message = "Почта подтверждена. Аккаунт активен."
+                                        } else {
+                                            message = "Код принят. Теперь войди с паролем."
+                                            needsCode = false
+                                        }
+                                    } catch (e: Exception) { message = e.message ?: "Неверный код" }
+                                    finally { busy = false }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Подтвердить") }
+                        TextButton(onClick = { needsCode = false }) { Text("Назад") }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Лента", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { refreshFeed() }) { Text("Обновить") }
+                    }
+                    OutlinedTextField(caption, { caption = it }, label = { Text("Подпись к видео") }, modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { picker.launch("video/*") }, modifier = Modifier.weight(1f)) { Text("Выбрать видео") }
+                        Button(
+                            enabled = !busy && pendingUri != null,
+                            onClick = {
+                                val uri = pendingUri
+                                val t = token
+                                val uid = userId
+                                if (uri != null && t != null && uid != null) scope.launch {
+                                    busy = true
+                                    try {
+                                        api.uploadVideo(uri, caption, t, uid)
+                                        pendingUri = null; caption = ""
+                                        message = "Видео опубликовано"
+                                        videos = api.loadFeed(token)
+                                    } catch (e: Exception) { message = e.message ?: "Ошибка загрузки" }
+                                    finally { busy = false }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Опубликовать") }
+                    }
+                    Text("Максимум 5 МБ на файл. Автоматическое сжатие пока не включено.", color = Color(0xFFFFC56B), style = MaterialTheme.typography.bodySmall)
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                        items(videos, key = { it.id }) { video ->
+                            Column(Modifier.fillMaxWidth().background(Color(0xFF17171F), RoundedCornerShape(14.dp)).padding(12.dp)) {
+                                Text("@${video.username}", color = Color(0xFFFF5575), fontWeight = FontWeight.Bold)
+                                if (video.caption.isNotBlank()) Text(video.caption, color = Color.White)
+                                Spacer(Modifier.height(8.dp))
+                                Button(onClick = {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.videoUrl)).setDataAndType(Uri.parse(video.videoUrl), "video/*"))
+                                    } catch (_: Exception) { message = "Не удалось открыть видео" }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Смотреть видео") }
                             }
                         }
                     }
-                    "Поиск" -> EmptyPage("Поиск видео появится здесь")
-                    "Лайки" -> EmptyPage("Понравившиеся видео появятся здесь")
-                    else -> EmptyPage("Профиль пользователя")
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun VideoPreview(uri: Uri) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val player = remember(uri) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(uri))
-            prepare()
-            playWhenReady = true
-        }
-    }
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    this.player = player
-                    useController = true
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(18.dp)
-        ) {
-            Text("@твой_профиль", color = Color.White, fontWeight = FontWeight.Bold)
-            Text("Предпросмотр выбранного видео", color = Color.White)
-        }
-    }
-}
-
-@Composable
-private fun EmptyPage(message: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(message, color = Color.LightGray)
     }
 }
