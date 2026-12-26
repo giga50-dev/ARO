@@ -1,10 +1,13 @@
-name: ARO Android Build
+
+name: Build ARO Android
 
 on:
   push:
     branches:
       - main
-      - master
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -12,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Build ARO APK
+    name: Build APK
     runs-on: ubuntu-latest
 
     steps:
@@ -28,12 +31,23 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Check APK
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK" ]; then
+            echo "APK not found"
+            exit 1
+          fi
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ARO-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ARO-Android-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
+          
