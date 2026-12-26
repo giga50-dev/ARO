@@ -1,21 +1,20 @@
-# ARO Android
+# ARO Android source
 
-Connected starter app for the Supabase project `aoaftzwmjtwferhsnehb`.
+Android project: Kotlin, Jetpack Compose, Media3, Supabase REST.
 
-## Included
-- Email/password registration.
-- Six-digit email confirmation through Supabase Auth.
-- Email/password sign-in and local session storage.
-- Public video feed from `aro_videos`.
-- Upload to the `aro-videos` Storage bucket.
-- GitHub Actions workflow for building a debug APK.
-
-## Important limits
-- Upload currently rejects videos larger than 5 MB. This build does **not** transcode/compress videos yet.
-- Feed entries open in the Android video player. In-app autoplay, likes, comments, follows, search and profile editing are not implemented yet.
-- Configure Supabase Auth -> Email -> Confirm email and SMTP before testing confirmation codes.
-- The embedded `sb_publishable_...` key is intended for client apps. Never put a Supabase `service_role` or secret key in Android.
+## Backend
+Configured for Supabase project `aoaftzwmjtwferhsnehb`.
+The project needs the existing ARO tables and public storage bucket `aro-videos`.
+Never add a Supabase service-role key to this app.
 
 ## Build
-Open this folder in Android Studio, or push it to GitHub and run the `Build ARO Android` workflow.
-Download `ARO-debug-apk` from the workflow run artifacts.
+Open this folder in Android Studio or push it to GitHub and run Actions.
+Artifact: `ARO-debug-apk`.
+
+## Important limitations
+This is a functional development baseline, not a release-certified TikTok clone.
+The feed plays videos full-screen and vertically, signup/OTP/login and upload are wired to Supabase.
+The current UI still needs QA and feature completion. Like/comment/follow controls and profile screens are not wired in this baseline.
+The compressor attempts an H.264 export using an estimated duration. The current picker integration uses a conservative fixed duration estimate, so the 5 MB limit is checked after export and cannot be guaranteed for every source. Test on-device before publishing.
+The first profile row must exist for profile username display. Create it after signup in a production onboarding flow.
+For public release, add privacy policy, moderation/reporting, age-appropriate safety controls, error telemetry, signing configuration, and test on multiple Android devices.
