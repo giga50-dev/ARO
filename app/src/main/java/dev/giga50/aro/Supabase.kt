@@ -7,89 +7,249 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class Video(val id:String, val userId:String, val url:String, val caption:String, val username:String, val likes:Int)
+data class Video(
+    val id: String,
+    val userId: String,
+    val url: String,
+    val caption: String,
+    val username: String,
+    val likes: Int
+)
 
 class Supabase(private val context: Context) {
     private val prefs = context.getSharedPreferences("aro_session", Context.MODE_PRIVATE)
+
     var token: String? = prefs.getString("token", null)
         private set
+
     var userId: String? = prefs.getString("uid", null)
         private set
+
     private val base = BuildConfig.SUPABASE_URL
     private val key = BuildConfig.SUPABASE_KEY
 
-    private fun request(path:String, method:String="GET", body:String?=null, extra:Map<String,String> = emptyMap()):String {
-        val c = (URL("$base$path").openConnection() as HttpURLConnection)
-        c.requestMethod = method
-        c.connectTimeout = 20000
-        c.readTimeout = 20000
-        c.setRequestProperty("apikey", key)
-        c.setRequestProperty("Authorization", "Bearer ${token ?: key}")
-        c.setRequestProperty("Accept", "application/json")
-        extra.forEach { (k,v) -> c.setRequestProperty(k,v) }
+    private fun request(
+        path: String,
+        method: String = "GET",
+        body: String? = null,
+        extra: Map<String, String> = emptyMap()
+    ): String {
+        val connection = URL("$base$path").openConnection() as HttpURLConnection
+        connection.requestMethod = method
+        connection.connectTimeout = 20000
+        connection.readTimeout = 20000
+        connection.setRequestProperty("apikey", key)
+        connection.setRequestProperty("Authorization", "Bearer ${token ?: key}")
+        connection.setRequestProperty("Accept", "application/json")
+
+        extra.forEach { (name, value) ->
+            connection.setRequestProperty(name, value)
+        }
+
         if (body != null) {
-            c.setRequestProperty("Content-Type", "application/json")
-            c.doOutput = true
-            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.doOutput = true
+            connection.outputStream.use {
+                it.write(body.toByteArray(Charsets.UTF_8))
+            }
         }
-        val code=c.responseCode
-        val stream=if(code in 200..299) c.inputStream else c.errorStream
-        val result=stream?.bufferedReader()?.use { it.readText() } ?: ""
-        c.disconnect()
-        if(code !in 200..299) throw IllegalStateException("HTTP $code: $result")
-        return result
+
+        val status = connection.responseCode
+        val stream = if (status in 200..299) {
+            connection.inputStream
+        } else {
+            connection.errorStream
+        }
+        val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        connection.disconnect()
+
+        if (status !in 200..299) {
+            throw IllegalStateException("HTTP $status: $response")
+        }
+        return response
     }
-    fun signup(email:String,password:String) = request("/auth/v1/signup","POST",JSONObject().put("email",email).put("password",password).toString())
-    fun verify(email:String,otp:String):String {
-        val r=JSONObject(request("/auth/v1/verify","POST",JSONObject().put("email",email).put("token",otp).put("type","signup").toString()))
-        save(r); return "Почта подтверждена"
+
+    fun signup(email: String, password: String): String {
+        return request(
+            "/auth/v1/signup",
+            "POST",
+            JSONObject()
+                .put("email", email)
+                .put("password", password)
+                .toString()
+        )
     }
-    fun login(email:String,password:String):String {
-        val r=JSONObject(request("/auth/v1/token?grant_type=password","POST",JSONObject().put("email",email).put("password",password).toString()))
-        save(r); return "Вход выполнен"
+
+    fun verify(email: String, otp: String): String {
+        val response = JSONObject(
+            request(
+                "/auth/v1/verify",
+                "POST",
+                JSONObject()
+                    .put("email", email)
+                    .put("token", otp)
+                    .put("type", "signup")
+                    .toString()
+            )
+        )
+        save(response)
+        return "Почта подтверждена"
     }
-    private fun save(r:JSONObject) {
-        token=r.optString("access_token").takeIf{it.isNotBlank()}
-        userId=r.optJSONObject("user")?.optString("id")
-        prefs.edit().putString("token",token).putString("uid",userId).apply()
+
+    fun login(email: String, password: String): String {
+        val response = JSONObject(
+            request(
+                "/auth/v1/token?grant_type=password",
+                "POST",
+                JSONObject()
+                    .put("email", email)
+                    .put("password", password)
+                    .toString()
+            )
+        )
+        save(response)
+        return "Вход выполнен"
     }
-    fun logout(){ token=null; userId=null; prefs.edit().clear().apply() }
-    fun feed():List<Video> {
-        val arr=JSONArray(request("/rest/v1/aro_videos?select=id,user_id,video_url,caption,aro_profiles(username),aro_likes(count)&order=created_at.desc&limit=50"))
-        return (0 until arr.length()).mapNotNull { i ->
-            val o=arr.optJSONObject(i) ?: return@mapNotNull null
-            val profile=o.optJSONObject("aro_profiles")
-            val likes=o.optJSONArray("aro_likes")
-            Video(o.optString("id"),o.optString("user_id"),o.optString("video_url"),o.optString("caption"),profile?.optString("username") ?: "user",likes?.length() ?: 0)
+
+    private fun save(response: JSONObject) {
+        token = response.optString("access_token").takeIf { it.isNotBlank() }
+        userId = response.optJSONObject("user")?.optString("id")
+
+        prefs.edit()
+            .putString("token", token)
+            .putString("uid", userId)
+            .apply()
+    }
+
+    fun logout() {
+        token = null
+        userId = null
+        prefs.edit().clear().apply()
+    }
+
+    /*
+     * Do not embed aro_profiles or aro_likes in this request.
+     * PostgREST currently reports PGRST201 / HTTP 300 for that
+     * relationship query. Fetch the video rows directly so the feed loads.
+     */
+    fun feed(): List<Video> {
+        val response = JSONArray(
+            request(
+                "/rest/v1/aro_videos?select=id,user_id,video_url,caption&order=created_at.desc&limit=50"
+            )
+        )
+
+        return (0 until response.length()).mapNotNull { index ->
+            val item = response.optJSONObject(index) ?: return@mapNotNull null
+
+            Video(
+                id = item.optString("id"),
+                userId = item.optString("user_id"),
+                url = item.optString("video_url"),
+                caption = item.optString("caption"),
+                username = "user",
+                likes = 0
+            )
         }
     }
-    fun uploadVideo(bytes:ByteArray, caption:String, mime:String="video/mp4"):String {
-        val uid=userId ?: error("Сначала войди в аккаунт")
-        require(bytes.size <= 5*1024*1024) { "Файл больше 5 МБ. Сначала сожми видео." }
-        val path="$uid/${System.currentTimeMillis()}.mp4"
-        val c=URL("$base/storage/v1/object/aro-videos/$path").openConnection() as HttpURLConnection
-        c.requestMethod="POST"; c.doOutput=true; c.connectTimeout=30000; c.readTimeout=60000
-        c.setRequestProperty("apikey",key); c.setRequestProperty("Authorization","Bearer ${token ?: key}")
-        c.setRequestProperty("Content-Type",mime); c.setRequestProperty("x-upsert","false")
-        c.outputStream.use{it.write(bytes)}
-        val code=c.responseCode
-        val response=(if(code in 200..299)c.inputStream else c.errorStream)?.bufferedReader()?.use{it.readText()} ?: ""
-        c.disconnect()
-        if(code !in 200..299) error("Storage HTTP $code: $response")
-        val publicUrl="$base/storage/v1/object/public/aro-videos/$path"
-        val data=JSONObject().put("user_id",uid).put("storage_path",path).put("video_url",publicUrl).put("caption",caption)
-        request("/rest/v1/aro_videos","POST",data.toString(),mapOf("Prefer" to "return=minimal"))
+
+    fun uploadVideo(
+        bytes: ByteArray,
+        caption: String,
+        mime: String = "video/mp4"
+    ): String {
+        val uid = userId ?: error("Сначала войди в аккаунт")
+        require(bytes.size <= 5 * 1024 * 1024) {
+            "Файл больше 5 МБ. Сначала сожми видео."
+        }
+
+        val path = "$uid/${System.currentTimeMillis()}.mp4"
+        val connection = URL(
+            "$base/storage/v1/object/aro-videos/$path"
+        ).openConnection() as HttpURLConnection
+
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 30000
+        connection.readTimeout = 60000
+        connection.setRequestProperty("apikey", key)
+        connection.setRequestProperty("Authorization", "Bearer ${token ?: key}")
+        connection.setRequestProperty("Content-Type", mime)
+        connection.setRequestProperty("x-upsert", "false")
+
+        connection.outputStream.use { it.write(bytes) }
+
+        val status = connection.responseCode
+        val response = (
+            if (status in 200..299) connection.inputStream
+            else connection.errorStream
+        )?.bufferedReader()?.use { it.readText() } ?: ""
+
+        connection.disconnect()
+
+        if (status !in 200..299) {
+            error("Storage HTTP $status: $response")
+        }
+
+        val publicUrl = "$base/storage/v1/object/public/aro-videos/$path"
+        val row = JSONObject()
+            .put("user_id", uid)
+            .put("storage_path", path)
+            .put("video_url", publicUrl)
+            .put("caption", caption)
+
+        request(
+            "/rest/v1/aro_videos",
+            "POST",
+            row.toString(),
+            mapOf("Prefer" to "return=minimal")
+        )
+
         return "Видео опубликовано"
     }
-    fun toggleLike(videoId:String, liked:Boolean) {
-        val uid=userId ?: error("Войди в аккаунт")
-        if(liked) request("/rest/v1/aro_likes","POST",JSONObject().put("video_id",videoId).put("user_id",uid).toString(),mapOf("Prefer" to "return=minimal"))
-        else request("/rest/v1/aro_likes?video_id=eq.${enc(videoId)}&user_id=eq.${enc(uid)}","DELETE")
+
+    fun toggleLike(videoId: String, liked: Boolean) {
+        val uid = userId ?: error("Войди в аккаунт")
+
+        if (liked) {
+            request(
+                "/rest/v1/aro_likes",
+                "POST",
+                JSONObject()
+                    .put("video_id", videoId)
+                    .put("user_id", uid)
+                    .toString(),
+                mapOf("Prefer" to "return=minimal")
+            )
+        } else {
+            request(
+                "/rest/v1/aro_likes?video_id=eq.${enc(videoId)}&user_id=eq.${enc(uid)}",
+                "DELETE"
+            )
+        }
     }
-    fun comments(videoId:String):String = request("/rest/v1/aro_comments?select=body,created_at&video_id=eq.${enc(videoId)}&order=created_at.asc")
-    fun addComment(videoId:String, body:String) {
-        val uid=userId ?: error("Войди в аккаунт")
-        request("/rest/v1/aro_comments","POST",JSONObject().put("video_id",videoId).put("user_id",uid).put("body",body).toString(),mapOf("Prefer" to "return=minimal"))
+
+    fun comments(videoId: String): String {
+        return request(
+            "/rest/v1/aro_comments?select=body,created_at&video_id=eq.${enc(videoId)}&order=created_at.asc"
+        )
     }
-    private fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
+
+    fun addComment(videoId: String, body: String) {
+        val uid = userId ?: error("Войди в аккаунт")
+        request(
+            "/rest/v1/aro_comments",
+            "POST",
+            JSONObject()
+                .put("video_id", videoId)
+                .put("user_id", uid)
+                .put("body", body)
+                .toString(),
+            mapOf("Prefer" to "return=minimal")
+        )
+    }
+
+    private fun enc(value: String): String {
+        return URLEncoder.encode(value, "UTF-8")
+    }
 }
